@@ -8,7 +8,13 @@ com ~30 scripts avulsos de teste e execução na raiz.
 Código separado por responsabilidade e testável sem acessar o portal real. Trocar o navegador
 (Selenium → Playwright) sem reescrever regras, e consertar uma mudança de página num lugar só.
 
-## Estrutura alvo
+## Decisão (03/12/2026)
+O motor de RPA é a biblioteca **contaudi_rpa** (`C:\Zaya-bot\packages\contaudi_rpa`), compartilhada
+com o Zaya-bot. O Onix só tem a "cola" em `OnixWeb/rpa/` (bootstrap, nomes de pasta/arquivo).
+Portais protegidos contra automação (SEFAZ-MT) usam Playwright padrão e **param** com
+`PortalProtectionError` – sem stealth e sem resolver captcha.
+
+## Estrutura alvo (referência; módulos de portal vivem na contaudi_rpa)
 ```
 onix/                          # pacote novo (o OnixWeb atual continua funcionando até a virada)
   web/                         # Flask: blueprints por área (cadastros, rpas, historico, xml_reforma)
@@ -50,8 +56,8 @@ scripts/legado/                # scripts avulsos de hoje, até serem apagados
 | # | Etapa | Risco |
 |---|---|---|
 | 1 | ~~Commitar estado atual, limpar .bak, .gitignore~~ (feito em 03/12) | – |
-| 2 | Estrutura de pastas + `pyproject`/pytest + mover scripts avulsos para `scripts/legado/` | baixo |
-| 3 | `core/modelos`, `core/entrega` (pastas e nomes) extraídos e testados | baixo |
+| 2 | ~~Onix ligado à contaudi_rpa, pytest, scripts avulsos em `scripts/legado/`~~ (feito em 03/12) | baixo |
+| 3 | ~~Regra de pastas/nomes do Onix (FISCAL PJ/RURAL, nomes do legado) testada~~ (feito em 03/12) | baixo |
 | 4 | `navegador/porta` + `selenium_engine` (envolve o que existe hoje) | médio |
 | 5 | Prefeitura Primavera do Leste no novo formato (dá para validar ao vivo) | médio |
 | 6 | SEFAZ-MT no novo formato, validado só offline (fixtures) | médio |
