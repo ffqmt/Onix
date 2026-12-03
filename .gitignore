@@ -167,3 +167,26 @@ db.sqlite3
 
 # Arquivos de transação/upload
 OnixWeb/rpautomation/transactionFiles/
+
+# --- Onix: estado de execução, diagnósticos e dados de clientes (nunca versionar) ---
+*.bak
+*.bak_*
+*.bak-*
+_backups/
+_manutencao_*/
+_quarentena_*/
+_resume_agendamento_*.json
+_falhas_parciais_*.json
+_sefaz_bloqueio.txt
+_login_manual.flag*
+_cert_login.lock
+chrome_profiles/
+OnixWeb/rpautomation/dependencias/chrome_profiles/
+debug_sefaz/
+mapeamento_clientes_ie.json
+erro_execucao.png
+test_out.txt
+log.txt
+OnixWeb/rpautomation/prefeituras/log_*.txt
+OnixWeb/rpautomation/prefeituras/verificacao_estrutura_*.txt
+.idea/workspace.xml
