@@ -1,0 +1,5 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+# tests/test_xml_reforma.py é um script (roda direto com python); fica fora da coleta do pytest
+addopts = "--ignore=tests/test_xml_reforma.py"

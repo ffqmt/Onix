@@ -1614,7 +1614,7 @@ def api_obter_configuracao():
 
 # ---------------------------------------------------------------- Leitor de XML (Reforma Tributária: CBS / CST / cClassTrib)
 # Lê os XML que serão importados (NF-e, NFC-e, CT-e, NFS-e; .xml ou .zip), separa por empresa e mostra CBS destacada,
-# CST e cClassTrib de exceção. A lógica está em OnixWeb/addons/xml_reforma.py (funções puras, testadas em teste_xml_reforma.py).
+# CST e cClassTrib de exceção. A lógica está em OnixWeb/addons/xml_reforma.py (funções puras, testadas em tests/test_xml_reforma.py).
 # O resultado fica só na memória do servidor (por usuário, 1 hora) para a exportação em Excel; nada vai para o banco.
 import io as _io
 import secrets as _secrets

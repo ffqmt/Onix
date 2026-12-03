@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Testes do leitor de XML da Reforma Tributária (OnixWeb/addons/xml_reforma.py). Sem Flask, sem rede, sem tocar em nada do Onix.
-Rodar da raiz do Onix:  .venv\\Scripts\\python.exe teste_xml_reforma.py"""
+Rodar da raiz do Onix:  .venv\\Scripts\\python.exe tests/test_xml_reforma.py"""
 import glob
 import importlib.util
 import io
@@ -9,7 +9,7 @@ import sys
 import zipfile
 from decimal import Decimal
 
-AQUI = os.path.dirname(os.path.abspath(__file__))
+AQUI = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # raiz do Onix
 spec = importlib.util.spec_from_file_location("xml_reforma", os.path.join(AQUI, "OnixWeb", "addons", "xml_reforma.py"))
 xr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(xr)
