@@ -1,0 +1,223 @@
+{% extends "layouts/onix-layout.html" %}
+
+{% block title %} Leitor de XML - CBS / CST / cClassTrib {% endblock %}
+
+{% block content %}
+<div class="main-container container-fluid">
+    <div class="row mt-8">
+        <div class="page-header">
+            <h1 class="page-title">Leitor de XML: CBS, CST e cClassTrib</h1>
+            <div>
+                <ol class="breadcrumb">
+                    <li class="breadcrumb-item"><a href="index">Início</a></li>
+                    <li class="breadcrumb-item active" aria-current="page">Leitor de XML</li>
+                </ol>
+            </div>
+        </div>
+
+        <div class="col-12">
+            <div class="card">
+                <div class="card-header">
+                    <h3 class="card-title mb-0">XML que serão importados</h3>
+                </div>
+                <div class="card-body pt-4">
+                    <form method="POST" enctype="multipart/form-data" id="form-xml-reforma">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                        <div class="row g-3 align-items-end">
+                            <div class="col-lg-5">
+                                <label class="form-label fw-semibold" for="arquivos">Arquivos (.xml ou .zip, vários de uma vez)</label>
+                                <input class="form-control" type="file" id="arquivos" name="arquivos" accept=".xml,.zip" multiple>
+                                <div class="mt-2">
+                                    <input type="file" id="pasta" name="arquivos" webkitdirectory directory multiple style="display:none">
+                                    <button type="button" class="btn btn-outline-primary btn-sm" id="btn-pasta">Enviar pasta inteira</button>
+                                    <span class="fs-12 text-muted ms-2" id="info-pasta">Lê todos os XML e ZIP da pasta e das subpastas; o resto é ignorado.</span>
+                                </div>
+                            </div>
+                            <div class="col-lg-3">
+                                <label class="form-label fw-semibold" for="agrupar_por">Separar por empresa</label>
+                                <select class="form-select" id="agrupar_por" name="agrupar_por">
+                                    <option value="emitente" {% if form.agrupar_por == 'emitente' %}selected{% endif %}>Emitente (quem emitiu a nota)</option>
+                                    <option value="participante" {% if form.agrupar_por == 'participante' %}selected{% endif %}>Destinatário / tomador</option>
+                                </select>
+                            </div>
+                            <div class="col-lg-2">
+                                <label class="form-label fw-semibold" for="padrao">CST/cClassTrib padrão</label>
+                                <input class="form-control" type="text" id="padrao" name="padrao" value="{{ form.padrao }}" placeholder="000/000001, 010/010001">
+                            </div>
+                            <div class="col-lg-2">
+                                <button type="submit" class="btn btn-primary w-100" id="btn-analisar">Analisar</button>
+                            </div>
+                        </div>
+                        <div class="fs-12 text-muted mt-2">
+                            Exceção = qualquer combinação CST + cClassTrib fora das combinações "padrão" acima (por padrão só 000/000001, tributação integral).
+                            Separe várias combinações por vírgula. Os arquivos são lidos na hora e não ficam salvos no Onix.
+                        </div>
+                    </form>
+                    {% if aviso %}
+                    <div class="alert alert-warning mt-3 mb-0">{{ aviso }}</div>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+
+        {% if resultado %}
+        {% set r = resultado.resumo %}
+        <div class="col-12">
+            <div class="row">
+                <div class="col-6 col-md-3 col-xl-2"><div class="card"><div class="card-body text-center"><div class="fs-12 text-muted">Arquivos lidos</div><h3 class="mb-0">{{ r.arquivos }}</h3></div></div></div>
+                <div class="col-6 col-md-3 col-xl-2"><div class="card"><div class="card-body text-center"><div class="fs-12 text-muted">Documentos</div><h3 class="mb-0">{{ r.documentos }}</h3>{% if r.duplicados_ignorados %}<div class="fs-11 text-muted">{{ r.duplicados_ignorados }} repetido(s) ignorado(s)</div>{% endif %}</div></div></div>
+                <div class="col-6 col-md-3 col-xl-2"><div class="card"><div class="card-body text-center"><div class="fs-12 text-muted">Empresas</div><h3 class="mb-0">{{ r.empresas }}</h3></div></div></div>
+                <div class="col-6 col-md-3 col-xl-2"><div class="card"><div class="card-body text-center"><div class="fs-12 text-muted">Com CBS destacada</div><h3 class="mb-0 text-success">{{ r.com_cbs }}</h3></div></div></div>
+                <div class="col-6 col-md-3 col-xl-2"><div class="card"><div class="card-body text-center"><div class="fs-12 text-muted">Com exceção</div><h3 class="mb-0 text-warning">{{ r.excecoes }}</h3></div></div></div>
+                <div class="col-6 col-md-3 col-xl-2"><div class="card"><div class="card-body text-center"><div class="fs-12 text-muted">Sem grupo IBS/CBS</div><h3 class="mb-0 text-danger">{{ r.sem_grupo }}</h3></div></div></div>
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-3 mb-3">
+                <span class="fw-semibold">CBS total destacada: R$ {{ fmt_brl(r.vcbs_total) }}</span>
+                {% if r.padrao_sem_cbs %}<span class="badge bg-warning text-dark">{{ r.padrao_sem_cbs }} com CST padrão e CBS não destacada</span>{% endif %}
+                <span class="text-muted fs-12">Padrão usado: {{ r.padrao | join(', ') }}</span>
+                <a class="btn btn-success btn-sm ms-auto" href="xml-reforma-exportar/{{ token }}">Exportar para Excel</a>
+            </div>
+
+            <div class="card">
+                <div class="card-body py-3">
+                    <span class="fw-semibold me-3">Filtrar documentos:</span>
+                    <label class="me-3"><input type="checkbox" class="xr-filtro" data-attr="exc"> só com exceção</label>
+                    <label class="me-3"><input type="checkbox" class="xr-filtro" data-attr="semcbs"> só sem CBS destacada</label>
+                    <label class="me-3"><input type="checkbox" class="xr-filtro" data-attr="semgrupo"> só sem grupo IBS/CBS</label>
+                </div>
+            </div>
+        </div>
+
+        {% if resultado.erros %}
+        <div class="col-12">
+            <details class="card mb-3">
+                <summary class="card-header" style="cursor:pointer"><span class="card-title mb-0">{{ resultado.erros | length }} arquivo(s) com problema de leitura</span></summary>
+                <div class="card-body pt-3">
+                    <ul class="mb-0">
+                        {% for nome, motivo in resultado.erros[:200] %}<li><code>{{ nome }}</code>: {{ motivo }}</li>{% endfor %}
+                    </ul>
+                    {% if resultado.erros | length > 200 %}<div class="fs-12 text-muted mt-2">Mostrando os 200 primeiros; a lista completa vai na exportação.</div>{% endif %}
+                </div>
+            </details>
+        </div>
+        {% endif %}
+
+        {% for emp in resultado.empresas %}
+        <div class="col-12 xr-empresa">
+            <div class="card">
+                <div class="card-header d-flex flex-wrap align-items-center gap-3">
+                    <h3 class="card-title mb-0">{{ emp.nome }}</h3>
+                    <span class="text-muted">{{ formatar_doc(emp.doc) if emp.doc else 'sem CNPJ/CPF' }}</span>
+                    <span class="ms-auto fs-13">
+                        {{ emp.total_docs }} doc(s) ·
+                        <span class="text-success">{{ emp.com_cbs }} com CBS</span> ·
+                        <span class="text-warning">{{ emp.excecoes }} exceção(ões)</span> ·
+                        <span class="text-danger">{{ emp.sem_grupo }} sem grupo</span> ·
+                        CBS R$ {{ fmt_brl(emp.vcbs) }}
+                    </span>
+                </div>
+                <div class="card-body pt-3">
+                    <div class="table-responsive">
+                        <table class="table table-bordered table-sm text-nowrap mb-0">
+                            <thead class="border-top" style="background-color:#214A5B">
+                                <tr>
+                                    <th class="bg-transparent text-center">Tipo</th>
+                                    <th class="bg-transparent text-center">Nº / Série</th>
+                                    <th class="bg-transparent text-center">Emissão</th>
+                                    <th class="bg-transparent">{{ 'Emitente' if r.agrupar_por == 'participante' else 'Destinatário / tomador' }}</th>
+                                    <th class="bg-transparent text-end">Valor (R$)</th>
+                                    <th class="bg-transparent text-center">CBS destacada</th>
+                                    <th class="bg-transparent">CST / cClassTrib</th>
+                                    <th class="bg-transparent">Alertas</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                            {% for d in emp.documentos %}
+                                <tr class="xr-doc"
+                                    data-exc="{{ 1 if 'EXCECAO' in d.alertas else 0 }}"
+                                    data-semcbs="{{ 0 if d.cbs_destacada else 1 }}"
+                                    data-semgrupo="{{ 1 if 'SEM_IBSCBS' in d.alertas else 0 }}">
+                                    <td class="text-center">{{ d.tipo }}</td>
+                                    <td class="text-center">{{ d.numero }}{% if d.serie %} / {{ d.serie }}{% endif %}</td>
+                                    <td class="text-center">{{ d.emissao }}</td>
+                                    {% if r.agrupar_por == 'participante' %}
+                                    <td>{{ formatar_doc(d.emit_doc) }} {{ d.emit_nome }}</td>
+                                    {% else %}
+                                    <td>{{ formatar_doc(d.part_doc) }} {{ d.part_nome }}</td>
+                                    {% endif %}
+                                    <td class="text-end">{{ fmt_brl(d.valor_total) }}</td>
+                                    <td class="text-center">
+                                        {% if d.cbs_destacada %}<span class="badge bg-success">Sim</span> R$ {{ fmt_brl(d.vcbs_total) }}
+                                        {% else %}<span class="badge bg-secondary">Não</span>{% endif %}
+                                    </td>
+                                    <td>
+                                        {% for c in d.combos() %}
+                                            <span class="badge {{ 'bg-warning text-dark' if c.excecao else 'bg-info' }} me-1">{{ c.cst }}/{{ c.cclass }}{% if c.qtd > 1 %} ×{{ c.qtd }}{% endif %}</span>
+                                        {% else %}<span class="text-muted">—</span>{% endfor %}
+                                    </td>
+                                    <td>
+                                        {% for a in d.alertas %}<span class="badge {{ 'bg-danger' if a == 'SEM_IBSCBS' else 'bg-warning text-dark' }} me-1">{{ rotulo_alerta[a] }}</span>{% else %}<span class="text-muted">—</span>{% endfor %}
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+        {% endif %}
+    </div>
+</div>
+<script>
+(function () {
+    var checks = document.querySelectorAll('.xr-filtro');
+    function aplicar() {
+        var ativos = [];
+        checks.forEach(function (c) { if (c.checked) ativos.push(c.getAttribute('data-attr')); });
+        document.querySelectorAll('.xr-empresa').forEach(function (emp) {
+            var visiveis = 0;
+            emp.querySelectorAll('.xr-doc').forEach(function (tr) {
+                var ok = ativos.every(function (a) { return tr.getAttribute('data-' + a) === '1'; });
+                tr.style.display = ok ? '' : 'none';
+                if (ok) visiveis++;
+            });
+            emp.style.display = visiveis ? '' : 'none';
+        });
+    }
+    checks.forEach(function (c) { c.addEventListener('change', aplicar); });
+    // Pasta: o navegador lista TODOS os arquivos da pasta; aqui ficam só .xml/.zip antes de enviar (não sobe PDF, imagem etc.)
+    var inPasta = document.getElementById('pasta'), inArq = document.getElementById('arquivos'), info = document.getElementById('info-pasta');
+    var btnPasta = document.getElementById('btn-pasta');
+    if (btnPasta && inPasta) {
+        btnPasta.addEventListener('click', function () { inPasta.click(); });
+        inPasta.addEventListener('change', function () {
+            var todos = Array.prototype.slice.call(inPasta.files || []);
+            var uteis = todos.filter(function (f) { return /\.(xml|zip)$/i.test(f.name); });
+            try {
+                var dt = new DataTransfer();
+                uteis.forEach(function (f) { dt.items.add(f); });
+                inPasta.files = dt.files;
+            } catch (e) { /* navegador sem DataTransfer: o servidor ignora o que não for XML/ZIP */ }
+            if (info) info.textContent = todos.length
+                ? uteis.length + ' XML/ZIP selecionado(s) de ' + todos.length + ' arquivo(s) na pasta.'
+                : 'Nenhuma pasta escolhida.';
+        });
+    }
+    var form = document.getElementById('form-xml-reforma');
+    if (form) {
+        form.addEventListener('submit', function (ev) {
+            var qtd = (inArq && inArq.files ? inArq.files.length : 0) + (inPasta && inPasta.files ? inPasta.files.length : 0);
+            if (!qtd) {
+                ev.preventDefault();
+                alert('Escolha arquivos .xml/.zip ou uma pasta.');
+                return;
+            }
+            var b = document.getElementById('btn-analisar');
+            if (b) { b.disabled = true; b.textContent = 'Lendo...'; }
+        });
+    }
+})();
+</script>
+{% endblock %}

@@ -1610,3 +1610,108 @@ def api_obter_configuracao():
         })
     except Exception as e:
         return jsonify({"success": False, "error": str(e)}), 500
+
+
+# ---------------------------------------------------------------- Leitor de XML (Reforma Tributária: CBS / CST / cClassTrib)
+# Lê os XML que serão importados (NF-e, NFC-e, CT-e, NFS-e; .xml ou .zip), separa por empresa e mostra CBS destacada,
+# CST e cClassTrib de exceção. A lógica está em OnixWeb/addons/xml_reforma.py (funções puras, testadas em teste_xml_reforma.py).
+# O resultado fica só na memória do servidor (por usuário, 1 hora) para a exportação em Excel; nada vai para o banco.
+import io as _io
+import secrets as _secrets
+import time as _time
+from decimal import Decimal as _Decimal
+
+try:
+    from OnixWeb.addons import xml_reforma as _xr
+    _XR_ERRO = ""
+except Exception as _e_xr:   # lxml/openpyxl ausentes não podem impedir o Onix inteiro de subir
+    _xr = None
+    _XR_ERRO = str(_e_xr)
+
+_XML_REFORMA_RESULTADOS = {}
+_XML_REFORMA_LOCK = threading.Lock()
+_XML_REFORMA_MAX_GUARDADOS = 20
+_XML_REFORMA_TTL_S = 3600
+_XML_REFORMA_MAX_TOTAL_BYTES = 300 * 1024 * 1024
+_XML_REFORMA_MAX_ARQUIVOS = 20000
+
+
+@blueprint.record_once
+def _xml_reforma_config(state):
+    # Enviar uma pasta inteira manda um "campo" por arquivo; o padrão do Werkzeug (MAX_FORM_PARTS=1000) derrubaria pastas grandes
+    # com 413 antes de a view rodar (o CSRFProtect lê o formulário primeiro). Só sobe o limite, nunca reduz um valor já configurado.
+    atual = state.app.config.get("MAX_FORM_PARTS")
+    if atual is None or atual < _XML_REFORMA_MAX_ARQUIVOS:
+        state.app.config["MAX_FORM_PARTS"] = _XML_REFORMA_MAX_ARQUIVOS
+
+
+def _xml_reforma_guardar(uid, resultado):
+    agora = _time.time()
+    with _XML_REFORMA_LOCK:
+        for k in [k for k, v in _XML_REFORMA_RESULTADOS.items() if agora - v["ts"] > _XML_REFORMA_TTL_S]:
+            _XML_REFORMA_RESULTADOS.pop(k, None)
+        while len(_XML_REFORMA_RESULTADOS) >= _XML_REFORMA_MAX_GUARDADOS:
+            _XML_REFORMA_RESULTADOS.pop(min(_XML_REFORMA_RESULTADOS, key=lambda k: _XML_REFORMA_RESULTADOS[k]["ts"]), None)
+        token = _secrets.token_urlsafe(16)
+        _XML_REFORMA_RESULTADOS[token] = {"uid": uid, "ts": agora, "resultado": resultado}
+    return token
+
+
+def _fmt_brl(valor):
+    try:
+        texto = f"{_Decimal(valor):,.2f}"
+    except Exception:
+        return "0,00"
+    return texto.replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+@blueprint.route('/xml-reforma', methods=['GET', 'POST'])
+@login_required
+def xml_reforma_view():
+    if _xr is None:
+        return f"Leitor de XML indisponível neste servidor: {_XR_ERRO}. Instale lxml e openpyxl no ambiente do Onix.", 503
+    segment = get_segment(request)
+    resultado, token, aviso = None, None, None
+    form = {"agrupar_por": "emitente", "padrao": "000/000001"}
+    if request.method == 'POST':
+        form["agrupar_por"] = "participante" if request.form.get("agrupar_por") == "participante" else "emitente"
+        form["padrao"] = (request.form.get("padrao") or "000/000001").strip()
+        arquivos, total = [], 0
+        for f in request.files.getlist("arquivos"):
+            nome = "/".join(p for p in (f.filename or "").replace("\\", "/").split("/") if p not in ("", ".", ".."))[-200:]
+            if not nome:
+                continue
+            conteudo = f.read()
+            total += len(conteudo)
+            if total > _XML_REFORMA_MAX_TOTAL_BYTES:
+                aviso = "Os arquivos passam de 300 MB no total. Envie em partes (ou em .zip menores)."
+                arquivos = []
+                break
+            arquivos.append((nome, conteudo))
+        if not arquivos and not aviso:
+            aviso = "Selecione ao menos um arquivo .xml ou .zip."
+        if arquivos:
+            resultado = _xr.analisar(arquivos, agrupar_por=form["agrupar_por"], padrao=_xr.parse_padrao(form["padrao"]))
+            token = _xml_reforma_guardar(current_user.id, resultado)
+            log_message()
+            print(f"[xml-reforma] arquivos={resultado['resumo']['arquivos']} documentos={resultado['resumo']['documentos']} "
+                  f"empresas={resultado['resumo']['empresas']}")
+    return render_template('sistemas/RPAS/automacoes/xml_reforma.html',
+                           segment=segment, resultado=resultado, token=token, aviso=aviso, form=form,
+                           fmt_brl=_fmt_brl, formatar_doc=_xr.formatar_doc, rotulo_alerta=_xr.ROTULO_ALERTA)
+
+
+@blueprint.route('/xml-reforma-exportar/<token>', methods=['GET'])
+@login_required
+def xml_reforma_exportar(token):
+    if _xr is None:
+        return "Leitor de XML indisponível neste servidor.", 503
+    with _XML_REFORMA_LOCK:
+        guardado = _XML_REFORMA_RESULTADOS.get(token)
+    if not guardado or guardado["uid"] != current_user.id:
+        flash("Essa análise expirou. Envie os XML de novo.", "warning")
+        return redirect(url_for('aditional_blueprint.xml_reforma_view'))
+    dados = _xr.exportar_xlsx(guardado["resultado"])
+    nome = f"xml_reforma_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+    return send_file(_io.BytesIO(dados), as_attachment=True, download_name=nome,
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
