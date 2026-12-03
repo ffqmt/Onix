@@ -114,3 +114,10 @@ def test_reexecutar_falhas_dispara_so_os_marcados(monkeypatch):
                 ThreadingCounter.query.filter_by(thread_name=nome).delete()
             db.session.commit()
             assert ThreadingCounter.query.count() == antes
+
+
+def test_flag_na_raiz_liga_login_manual_no_agendamento(sem_efeitos, monkeypatch, tmp_path):
+    """_login_manual.flag na raiz = agendamentos mensais também esperam o login, sem login automático."""
+    (tmp_path / "_login_manual.flag").write_text("")
+    monkeypatch.setattr(MT, "root_path", str(tmp_path))
+    assert MT.exec_LOGIN(NavegadorFalso(), "thread-agendamento", "x", "y") is True

@@ -2722,8 +2722,11 @@ def _exec_LOGIN_CERTIFICADO_impl(driver, nome_thread):
 
 
 def exec_LOGIN(driver, nome_thread, login_sefaz_contabilista, senha_sefaz_contabilista):
-    # "Login manual" marcado na tela: espera a pessoa logar (15 min), sem login automático.
-    if nome_thread in LOGIN_MANUAL_THREADS:
+    # Login manual (espera a pessoa logar por 15 min, sem login automático) quando:
+    # - a chave "Login manual" foi marcada na tela (LOGIN_MANUAL_THREADS), ou
+    # - existe o arquivo _login_manual.flag na raiz do Onix -- vale para os agendamentos
+    #   mensais (_rodar_mes.py), que são os que entregam no file server (Artegra).
+    if nome_thread in LOGIN_MANUAL_THREADS or os.path.exists(os.path.join(root_path, '_login_manual.flag')):
         ok = exec_LOGIN_MANUAL(driver, nome_thread, timeout=LOGIN_MANUAL_TIMEOUT_S,
                                login_url='https://www.sefaz.mt.gov.br/acesso/pages/login-certificado/login-certificado.xhtml')
         if not ok:
@@ -2731,14 +2734,6 @@ def exec_LOGIN(driver, nome_thread, login_sefaz_contabilista, senha_sefaz_contab
                            'Ninguém fez o login em 15 minutos -- execução encerrada sem login automático.',
                            'BOT', 'SEFAZ', 'warning-gradient', 'ERRO', 'danger-gradient')
         return ok
-    # arquivo _login_manual.flag na raiz = o usuario faz o login (certificado) e a automacao assume (01/12/2026)
-    if os.path.exists(os.path.join(root_path, '_login_manual.flag')):
-        # espera 3 min pelo usuario; se ninguem entrar, UMA tentativa automatica (usuario dormindo)
-        if exec_LOGIN_MANUAL(driver, nome_thread, timeout=180,
-                             login_url='https://www.sefaz.mt.gov.br/acesso/pages/login-certificado/login-certificado.xhtml'):
-            return True
-        print('Ninguem fez o login em 3 min -- uma tentativa automatica por certificado.')
-        return exec_LOGIN_CERTIFICADO(driver, nome_thread)
     if USAR_CERTIFICADO_SEFAZ:
         return exec_LOGIN_CERTIFICADO(driver, nome_thread)
 
