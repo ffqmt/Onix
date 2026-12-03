@@ -45,7 +45,7 @@ def _rodarAgendamentoProtegido(agendamentoID, callExec, args):
     tentativa) e que o erro fique registrado."""
     try:
         callExec(*args)
-    except Exception as e:
+    except BaseException as e:  # inclui o SefazParar do MT.py
         print(f"Erro fatal no Agendamento {agendamentoID}: {e}")
         with app.app_context():
             try:
@@ -129,7 +129,7 @@ def agendamentoAddSchenduler(agendamentoID):
         empresaAgendamento = Empresas.query.filter_by(id=agendamento.id_empresa).first()
 
         data = agendamento.data_primeiro_agendamento
-        data = data.strptime(str(data), '%Y-%m-%d %H:%M:%S')
+        data = data.replace(microsecond=0)  # data com microssegundos (ex.: agendamento "agora") derrubava o Onix ao iniciar
         data_day = data.day
         data_hour = data.hour
         data_min = data.minute
@@ -185,7 +185,7 @@ def carregarAgendamentosAnteriores():
             empresaAgendamento = Empresas.query.filter_by(id=agendamento.id_empresa).first()
 
             data = agendamento.data_primeiro_agendamento
-            data = data.strptime(str(data), '%Y-%m-%d %H:%M:%S')
+            data = data.replace(microsecond=0)  # data com microssegundos (ex.: agendamento "agora") derrubava o Onix ao iniciar
             data_day = data.day
             data_hour = data.hour
             data_min = data.minute

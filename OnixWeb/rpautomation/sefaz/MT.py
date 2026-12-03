@@ -219,13 +219,43 @@ def _aguardar_download_consulta_xls(pasta, limite_s=8):
             pass
 
 
+class SefazParar(BaseException):
+    """Encerra o lote inteiro (bloqueio da SEFAZ ou travamentos seguidos). BaseException de
+    proposito: os `except Exception` por empresa nao engolem."""
+
+
+_falhas_url_seguidas = 0
+_houve_falha_empresa = False
+MAX_FALHAS_URL_SEGUIDAS = 3
+# ritmo mais lento (01/12/2026): intervalo minimo entre aberturas de pagina na SEFAZ
+_ultima_abertura_url = 0.0
+MIN_INTERVALO_URL_S = 20
+
+
+def _checar_bloqueio_sefaz(driver):
+    """Tela 'Requisicao Bloqueada' da SEFAZ: para na primeira, sem insistir (01/12/2026)."""
+    try:
+        html = driver.page_source
+    except Exception:
+        return
+    if 'Requisição Bloqueada' in html or 'proteção contra acessos automatizados' in html:
+        with open(os.path.join(root_path, '_sefaz_bloqueio.txt'), 'a', encoding='utf-8') as f:
+            f.write(f'{datetime.now():%Y-%m-%d %H:%M:%S} bloqueio detectado\n')
+        raise SefazParar('SEFAZ exibiu "Requisição Bloqueada" -- lote encerrado.')
+
+
 def abrir_url_sefaz(driver, url, nome_thread='BOT', tentativas=3, timeout=45) -> bool:
     # Reduzido de 5 para 3 tentativas em 01/10/2026 -- o backoff crescente
     # (ate ~90s por tentativa) fazia uma pagina que ja estava morta gastar
     # ~4min so tentando de novo antes de cair pro fallback de aba nova.
     # So afeta o caminho de falha (sucesso continua na 1a tentativa igual).
-    print(f"Abrindo URL SEFAZ: {url} (tentativa/timeout: {tentativas}/{timeout})")
+    global _falhas_url_seguidas, _ultima_abertura_url
     import random
+    _espera = _ultima_abertura_url + MIN_INTERVALO_URL_S + random.uniform(0, 5) - time()
+    if _espera > 0:
+        sleep(_espera)
+    _ultima_abertura_url = time()
+    print(f"Abrindo URL SEFAZ: {url} (tentativa/timeout: {tentativas}/{timeout})")
     for tent in range(1, tentativas + 1):
         try:
             driver.set_page_load_timeout(timeout)
@@ -259,7 +289,9 @@ def abrir_url_sefaz(driver, url, nome_thread='BOT', tentativas=3, timeout=45) ->
                     continue
                 return False
             
+            _checar_bloqueio_sefaz(driver)
             # Página carregada com sucesso
+            _falhas_url_seguidas = 0
             return True
         except TimeoutException:
             backoff = min(20 * tent, 90) + random.uniform(5, 15)
@@ -312,11 +344,16 @@ def abrir_url_sefaz(driver, url, nome_thread='BOT', tentativas=3, timeout=45) ->
         driver.get(url)
         sleep(random.uniform(4.0, 7.0))
         if not pagina_tem_erro_conexao(driver):
+            _checar_bloqueio_sefaz(driver)
             print("Recuperado com aba nova.")
+            _falhas_url_seguidas = 0
             return True
     except Exception as e:
         print(f"Recuperação com aba nova também falhou: {e}")
 
+    _falhas_url_seguidas += 1
+    if _falhas_url_seguidas >= MAX_FALHAS_URL_SEGUIDAS:
+        raise SefazParar(f"{_falhas_url_seguidas} páginas seguidas sem carregar -- lote encerrado.")
     return False
 
 
@@ -631,7 +668,7 @@ def checkParamPadrao(TipoPessoa, idPessoa):
     }
 
 
-def exec_LOGIN_MANUAL(driver, nome_thread, timeout=300):
+def exec_LOGIN_MANUAL(driver, nome_thread, timeout=300, login_url=None):
  """
  Abre a tela de login da SEFAZ e aguarda o usuário autenticar manualmente.
  Útil para evitar captcha/OCR/bloqueio em Selenium.
@@ -647,7 +684,7 @@ def exec_LOGIN_MANUAL(driver, nome_thread, timeout=300):
   'warning-gradient'
  )
 
- login_url = 'https://www.sefaz.mt.gov.br/acesso/pages/login/login.xhtml'
+ login_url = login_url or 'https://www.sefaz.mt.gov.br/acesso/pages/login/login.xhtml'
 
  try:
   abrir_url_sefaz(driver, login_url, nome_thread)
@@ -1781,62 +1818,83 @@ def MainExecution_Agendamentos(idAgendamento, idEstado):
                                            {'behavior': 'allow', 'downloadPath': rf'{pastaArquivos}'})
 
                     '######### EXECUTA ESCOLHAS APOS LOGADO ########'
-                    if listaParametros['nfe_saida'] and 'sefaz_nfe_saida' in ParametrosAgendamento:
-                        exec_NFE_SAIDA(driver=driver,
+                    empresa_ok = True
+                    try:
+                        if listaParametros['nfe_saida'] and 'sefaz_nfe_saida' in ParametrosAgendamento:
+                            exec_NFE_SAIDA(driver=driver,
+                                           nome_thread=nome_thread,
+                                           tipo_exec=tipo_exec,
+                                           name_company=name_company,
+                                           cnpj_cpf=username,
+                                           idDoc=username if dadosAgendamento.tipo_pessoa_agendamento == 'PJ' else ie,
+                                           execMes=mesExec,
+                                           execAno=anoExec,
+                                           pastaArquivos=pastaArquivos)
+                        if listaParametros['nfe_entrada'] and 'sefaz_nfe_entrada' in ParametrosAgendamento:
+                            exec_NFE_ENTRADA(driver=driver,
+                                             nome_thread=nome_thread,
+                                             tipo_exec=tipo_exec,
+                                             name_company=name_company,
+                                             cnpj_cpf=username,
+                                             idDoc=username if dadosAgendamento.tipo_pessoa_agendamento == 'PJ' else ie,
+                                             execMes=mesExec,
+                                             execAno=anoExec,
+                                             pastaArquivos=pastaArquivos)
+
+                        if listaParametros['cte_emissor'] and 'sefaz_cte_emitido' in ParametrosAgendamento:
+                            exec_CTE_EMISSOR(driver=driver,
+                                             nome_thread=nome_thread,
+                                             tipo_exec=tipo_exec,
+                                             name_company=name_company,
+                                             cnpj_cpf=username,
+                                             idDoc=username if dadosAgendamento.tipo_pessoa_agendamento == 'PJ' else ie,
+                                             execMes=mesExec,
+                                             execAno=anoExec,
+                                             pastaArquivos=pastaArquivos,
+                                             idAgendamento=idAgendamento,
+                                             id_company=id_company)
+
+                        if listaParametros['cte_tomador'] and 'sefaz_cte_tomado' in ParametrosAgendamento:
+                            exec_CTE_TOMADOR(driver=driver,
+                                             nome_thread=nome_thread,
+                                             tipo_exec=tipo_exec,
+                                             name_company=name_company,
+                                             cnpj_cpf=username,
+                                             idDoc=username,
+                                             execMes=mesExec,
+                                             execAno=anoExec,
+                                             pastaArquivos=pastaArquivos,
+                                             idAgendamento=idAgendamento,
+                                             id_company=id_company)
+
+                        if listaParametros['nfce_emitida'] and 'sefaz_nfce' in ParametrosAgendamento:
+                             exec_NFCE(driver=driver,
                                        nome_thread=nome_thread,
-                                       tipo_exec=tipo_exec,
                                        name_company=name_company,
                                        cnpj_cpf=username,
-                                       idDoc=username if dadosAgendamento.tipo_pessoa_agendamento == 'PJ' else ie,
+                                       ie=ie,
                                        execMes=mesExec,
                                        execAno=anoExec,
                                        pastaArquivos=pastaArquivos)
-                    if listaParametros['nfe_entrada'] and 'sefaz_nfe_entrada' in ParametrosAgendamento:
-                        exec_NFE_ENTRADA(driver=driver,
-                                         nome_thread=nome_thread,
-                                         tipo_exec=tipo_exec,
-                                         name_company=name_company,
-                                         cnpj_cpf=username,
-                                         idDoc=username if dadosAgendamento.tipo_pessoa_agendamento == 'PJ' else ie,
-                                         execMes=mesExec,
-                                         execAno=anoExec,
-                                         pastaArquivos=pastaArquivos)
 
-                    if listaParametros['cte_emissor'] and 'sefaz_cte_emitido' in ParametrosAgendamento:
-                        exec_CTE_EMISSOR(driver=driver,
-                                         nome_thread=nome_thread,
-                                         tipo_exec=tipo_exec,
-                                         name_company=name_company,
-                                         cnpj_cpf=username,
-                                         idDoc=username if dadosAgendamento.tipo_pessoa_agendamento == 'PJ' else ie,
-                                         execMes=mesExec,
-                                         execAno=anoExec,
-                                         pastaArquivos=pastaArquivos,
-                                         idAgendamento=idAgendamento,
-                                         id_company=id_company)
-
-                    if listaParametros['cte_tomador'] and 'sefaz_cte_tomado' in ParametrosAgendamento:
-                        exec_CTE_TOMADOR(driver=driver,
-                                         nome_thread=nome_thread,
-                                         tipo_exec=tipo_exec,
-                                         name_company=name_company,
-                                         cnpj_cpf=username,
-                                         idDoc=username,
-                                         execMes=mesExec,
-                                         execAno=anoExec,
-                                         pastaArquivos=pastaArquivos,
-                                         idAgendamento=idAgendamento,
-                                         id_company=id_company)
-
-                    if listaParametros['nfce_emitida'] and 'sefaz_nfce' in ParametrosAgendamento:
-                         exec_NFCE(driver=driver,
-                                   nome_thread=nome_thread,
-                                   name_company=name_company,
-                                   cnpj_cpf=username,
-                                   ie=ie,
-                                   execMes=mesExec,
-                                   execAno=anoExec,
-                                   pastaArquivos=pastaArquivos)
+                    except Exception as e_emp:
+                        # erro numa empresa nao derruba o lote (cada queda = novo Chrome + novo login,
+                        # o que contribuiu para o bloqueio da SEFAZ em 01/12/2026). So re-lanca se o
+                        # navegador morreu; a empresa fica sem marca de 'feita' para ser refeita depois.
+                        try:
+                            driver.current_url
+                        except Exception:
+                            raise e_emp
+                        empresa_ok = False
+                        globals()['_houve_falha_empresa'] = True
+                        print(f'ERRO na empresa {id_company} - {name_company}: {str(e_emp)[:200]} -- seguindo para a proxima.')
+                        includeLogData(nome_thread, f'PROCESSOS - {pessoa["name"]}',
+                                       f'Erro nesta empresa, seguindo para a proxima: {str(e_emp)[:120]}',
+                                       'BOT', 'BOT', 'primary-gradient', 'ERRO', 'danger-gradient')
+                        try:
+                            driver.switch_to.default_content()
+                        except Exception:
+                            pass
 
                     sleep(1)
                     limpar_pasta(pastaArquivos)
@@ -1852,7 +1910,8 @@ def MainExecution_Agendamentos(idAgendamento, idEstado):
                     percentilInicial = percentilInicial + percentilPorPessoa
 
                     counter += 1
-                    _marcar_empresa_feita_resume(idAgendamento, id_company, empresas_ja_feitas)
+                    if empresa_ok:
+                        _marcar_empresa_feita_resume(idAgendamento, id_company, empresas_ja_feitas)
                     print(
                         f'Finalizado: {counter}/{total_empresas_agendamento} - AgendamentoID {dadosAgendamento.id} - Thread: fetchlog-{nome_thread} - Pessoa: ({id_company}) {name_company}')
 
@@ -1927,7 +1986,7 @@ def MainExecution_Agendamentos(idAgendamento, idEstado):
             else:
                 dadosAgendamento.status = 'Execução Finalizada'
             db.session.commit()
-            if logado:
+            if logado and not globals().get('_houve_falha_empresa'):
                 # so apaga o progresso se o login funcionou e o lote rodou ate o fim; login que
                 # falha nao pode zerar o que ja foi feito (aconteceu em 02/11/2026)
                 _limpar_resume_agendamento(idAgendamento)
@@ -2401,6 +2460,13 @@ def selecionar_certificado_via_uia(nome_thread=None, certificate_display_name=No
                         continue
                     if certificate_display_name.lower() not in text.lower():
                         continue
+                    # click_input clica na posicao fisica da tela: sem trazer o Chrome pra
+                    # frente, outra janela por cima engole o clique (01/12/2026).
+                    try:
+                        desktop.window(title=title).set_focus()
+                        time.sleep(0.5)
+                    except Exception as exc:
+                        print(f"[{nome_thread or 'BOT'}] Nao trouxe o Chrome pra frente: {exc}")
                     item.click_input()
                     time.sleep(0.3)
                     ok_button = dlg.child_window(title='OK', control_type='Button')
@@ -2619,6 +2685,7 @@ def _exec_LOGIN_CERTIFICADO_impl(driver, nome_thread):
                 except Exception:
                     url_atual = "?"
                 print(f"Nao redirecionou para a pagina inicial apos login por certificado. url={url_atual}")
+                _checar_bloqueio_sefaz(driver)
                 try:
                     debug_dir = os.path.join(root_path, "debug_sefaz")
                     os.makedirs(debug_dir, exist_ok=True)
@@ -2651,6 +2718,14 @@ def _exec_LOGIN_CERTIFICADO_impl(driver, nome_thread):
 
 
 def exec_LOGIN(driver, nome_thread, login_sefaz_contabilista, senha_sefaz_contabilista):
+    # arquivo _login_manual.flag na raiz = o usuario faz o login (certificado) e a automacao assume (01/12/2026)
+    if os.path.exists(os.path.join(root_path, '_login_manual.flag')):
+        # espera 3 min pelo usuario; se ninguem entrar, UMA tentativa automatica (usuario dormindo)
+        if exec_LOGIN_MANUAL(driver, nome_thread, timeout=180,
+                             login_url='https://www.sefaz.mt.gov.br/acesso/pages/login-certificado/login-certificado.xhtml'):
+            return True
+        print('Ninguem fez o login em 3 min -- uma tentativa automatica por certificado.')
+        return exec_LOGIN_CERTIFICADO(driver, nome_thread)
     if USAR_CERTIFICADO_SEFAZ:
         return exec_LOGIN_CERTIFICADO(driver, nome_thread)
 
@@ -4069,6 +4144,15 @@ def exec_NFCE(driver, nome_thread, name_company, cnpj_cpf, ie, execMes, execAno,
   campo_mes_ano.send_keys(f"{mes:02d}/{ano}")
   sleep(1)
 
+  # 02/12/2026: a SEFAZ removeu o botao "Exportar Excel" (bttnExcel). Agora o
+  # proprio CONSULTAR dispara o download do ZIP. Limpa ZIPs antigos de NFC-e
+  # ANTES de consultar -- antes a limpeza era feita depois e apagava o ZIP
+  # recem-baixado, deixando todas as empresas com NFC-e sem arquivo.
+  for arquivo in glob.glob(os.path.join(pastaArquivos, '*.zip')):
+   if 'ConsultaNFCeEmitidas' in arquivo:
+    os.remove(arquivo)
+  arquivos_antes_consulta = set(os.listdir(pastaArquivos))
+
   campoConsulta = WebDriverWait(driver, 10).until(
    EC.presence_of_element_located((By.NAME, "bttnConsultar"))
   )
@@ -4155,33 +4239,23 @@ def exec_NFCE(driver, nome_thread, name_company, cnpj_cpf, ie, execMes, execAno,
  # 4. Executa o Download se existirem registros
  if temregistrosNFC:
   try:
-   # Limpa qualquer ZIP antigo de NFCe na pasta antes de iniciar
-   NomeParcial = 'ConsultaNFCeEmitidas'
-   arquivos_zip = glob.glob(os.path.join(pastaArquivos, '*.zip'))
-   for arquivo in arquivos_zip:
-    if NomeParcial in arquivo:
-     os.remove(arquivo)
-
-   # Localiza o botão de exportar para Excel
-   CampoDownload = WebDriverWait(driver, 10).until(
-    EC.element_to_be_clickable((By.XPATH, '//*[@id="bttnExcel"]'))
-   )
-
-   # Registra os arquivos que já existem na pasta antes de clicar
-   arquivos_antes = set(os.listdir(pastaArquivos))
-
-   # Clica no botão de exportar
-   print("Clicando no botão de exportar NFC-e...")
-   try:
-    click_element_cdp(driver, CampoDownload)
-   except Exception:
-    CampoDownload.click()
+   # Desde 02/12/2026 o download ja foi disparado pelo CONSULTAR (ver acima).
+   # Compara com a pasta de ANTES da consulta. So por garantia, se o botao
+   # antigo bttnExcel ainda existir em alguma variacao da pagina, clica nele.
+   arquivos_antes = locals().get('arquivos_antes_consulta') or set()
+   botoes_excel = driver.find_elements(By.ID, 'bttnExcel')
+   if botoes_excel:
+    print("Botao antigo de exportar NFC-e presente -- clicando.")
+    try:
+     click_element_cdp(driver, botoes_excel[0])
+    except Exception:
+     botoes_excel[0].click()
 
    # Aguarda o download iniciar (surgimento de um arquivo temporário do Chrome)
-   print("Aguardando o início do download...")
+   print("Aguardando o download automatico do ZIP de NFC-e...")
    download_iniciou = False
    tempo_inicial = time.time()
-   timeout_inicio = 12  # Até 12 segundos para o Chrome começar o download
+   timeout_inicio = 90  # a SEFAZ gera o ZIP no servidor antes de enviar
 
    while (time.time() - tempo_inicial) < timeout_inicio:
     arquivos_agora = set(os.listdir(pastaArquivos))
