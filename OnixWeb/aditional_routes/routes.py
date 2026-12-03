@@ -792,6 +792,14 @@ def historico_execucoes():
         )
         execucao.tem_zip = os.path.exists(caminho_zip)
 
+    # Quantos clientes deram ERRO em cada execução (botão "Falhas" no histórico).
+    nomes = [e.thread_name for e in execucoes]
+    erros = dict(db.session.query(logData.thread_name, func.count(func.distinct(logData.cnpj_cpf)))
+                 .filter(logData.thread_name.in_(nomes), logData.status == 'ERRO', logData.cnpj_cpf != 'BOT')
+                 .group_by(logData.thread_name).all()) if nomes else {}
+    for execucao in execucoes:
+        execucao.qtd_falhas = erros.get(execucao.thread_name, 0)
+
     return render_template('sistemas/RPAS/automacoes/historico.html',
                            segment=segment,
                            Execucoes=execucoes)
@@ -881,6 +889,112 @@ def reenviar_execucao(exec_id):
     return redirect(url_for('aditional_blueprint.fetchlog', logname=codigo_unico))
 
 
+def _pessoa_por_documento(cnpj_cpf, id_empresa):
+    """CNPJ (14) -> PessoaJuridica, CPF (11) -> PessoaFisica; None se não achar."""
+    modelo = PessoaFisica if len(cnpj_cpf) == 11 else PessoaJuridica
+    return modelo.query.filter_by(id_empresa=id_empresa, cnpj_cpf=cnpj_cpf).first()
+
+
+@blueprint.route('/falhas-execucao-<int:exec_id>', methods=['GET', 'POST'])
+@login_required
+def falhas_execucao(exec_id):
+    """Clientes que deram ERRO numa execução, com o motivo, e reexecução só deles.
+
+    Agrupamento/classificação em OnixWeb/rpa/falhas.py. Reexecução: só SEFAZ (MT),
+    uma execução nova por tipo de pessoa, ligando só os documentos que falharam.
+    "Login manual" marcado = a execução espera alguém logar no navegador."""
+    from OnixWeb.rpa.falhas import agrupar_falhas, parametros_reexecucao
+
+    origem = ThreadingCounter.query.get(exec_id)
+    if not origem or origem.id_empresa != current_user.empresa.id:
+        return render_template('errors/page-404.html'), 404
+
+    logs = logData.query.filter_by(thread_name=origem.thread_name).order_by(logData.id).all()
+    falhas, erros_gerais = agrupar_falhas(logs)
+    for f in falhas:
+        pessoa = _pessoa_por_documento(f.cnpj_cpf, current_user.empresa.id)
+        f.id_pessoa = pessoa.id if pessoa else None
+    pode_reexecutar = (origem.orgao_exec or '').upper() == 'SEFAZ'
+
+    if request.method == 'POST' and pode_reexecutar:
+        escolhidos = set(request.form.getlist('cliente'))
+        competencia = request.form.get('competencia', '')  # formato do <input type=month>: AAAA-MM
+        try:
+            competenciaAno, competenciaMes = (int(x) for x in competencia.split('-'))
+        except ValueError:
+            flash(["Informe a competência.", "OK", "", "mensagem"], ["Atenção", "warning"])
+            return redirect(url_for('aditional_blueprint.falhas_execucao', exec_id=exec_id))
+        login_manual = checkOnOff(request.form.get('login_manual'))
+
+        iniciadas = []
+        for tipo_pessoa in ('Juridica', 'Fisica'):
+            grupo = [f for f in falhas if f.tipo_pessoa == tipo_pessoa
+                     and f.id_pessoa and f.cnpj_cpf in escolhidos]
+            if not grupo:
+                continue
+            listaPessoas = [str(f.id_pessoa) for f in grupo]
+            listaParametros = parametros_reexecucao({t for f in grupo for t in f.tipos})
+            if not any(listaParametros.values()):
+                continue
+            callExec = getattr(MT, f'MainExecution_{tipo_pessoa}_Expecifico', None)
+            if not callable(callExec):
+                continue
+
+            codigo_unico = hashlib.sha256(os.urandom(16)).hexdigest()
+            nova = ThreadingCounter()
+            nova.thread_name = codigo_unico
+            nova.orgao_exec = 'SEFAZ'
+            nova.tipo_exec = 'AUTOMACAO'
+            nova.user_exec = current_user.username
+            nova.id_empresa = current_user.empresa.id
+            nova.data_exec = datetime.now()
+            nova.nome_arquivo = current_user.empresa.nome.split()[0].upper()
+            nova.parametros_json = montarParametrosReenvio(
+                'sefaz', tipo_pessoa, 'expecifico', listaPessoas, listaParametros,
+                competenciaAno, competenciaMes, estado='MT')
+            log_ini = logData()
+            log_ini.thread_name = codigo_unico
+            log_ini.log_title = 'Iniciando... (falhas)'
+            log_ini.log_desc = f'Reexecução das falhas da execução #{origem.id} ({len(listaPessoas)} clientes).'
+            log_ini.cnpj_cpf = 'BOT'
+            log_ini.data = datetime.now()
+            log_ini.tipo = 'BOT'
+            log_ini.bg_tipo = 'primary-gradient'
+            log_ini.status = 'SUCESSO'
+            log_ini.bg_status = 'success-gradient'
+            db.session.add(nova)
+            db.session.add(log_ini)
+            db.session.commit()
+
+            if login_manual:
+                MT.LOGIN_MANUAL_THREADS.add(codigo_unico)
+            threading.Thread(target=callExec, name=codigo_unico,
+                             args=(listaPessoas, listaParametros, current_user.id_empresa,
+                                   competenciaAno, competenciaMes)).start()
+            iniciadas.append(f"{len(listaPessoas)} {'PJ' if tipo_pessoa == 'Juridica' else 'PF'}")
+
+        if iniciadas:
+            flash([f"Reexecução iniciada: {', '.join(iniciadas)}.", "OK", "", "mensagem"], ["Sucesso", "success"])
+            return redirect(url_for('aditional_blueprint.historico_execucoes'))
+        flash(["Nenhum cliente selecionado (ou sem cadastro no Onix).", "OK", "", "mensagem"], ["Atenção", "warning"])
+
+    hoje = datetime.now()
+    mes_anterior = f"{hoje.year if hoje.month > 1 else hoje.year - 1}-{(hoje.month - 2) % 12 + 1:02d}"
+    competencia_padrao = mes_anterior
+    if origem.parametros_json:
+        p = json.loads(origem.parametros_json)
+        if p.get('competenciaAno') and p.get('competenciaMes'):
+            competencia_padrao = f"{int(p['competenciaAno'])}-{int(p['competenciaMes']):02d}"
+
+    return render_template('sistemas/RPAS/automacoes/falhas.html',
+                           segment=get_segment(request),
+                           Execucao=origem,
+                           Falhas=falhas,
+                           ErrosGerais=erros_gerais,
+                           PodeReexecutar=pode_reexecutar,
+                           CompetenciaPadrao=competencia_padrao)
+
+
 @blueprint.route('/autom-rpas-sefaz-<estado>', methods=['GET', 'POST'])
 @login_required
 def autom_rpas_sefaz(estado):
@@ -925,6 +1039,12 @@ def autom_rpas_sefaz(estado):
         tipo_pessoa = request.form.get('tipo_pessoa')
         tipo = request.form.get('tipo')
         listaPessoas = list(request.form.get('selecao').split(','))
+        # "Login manual" marcado na tela: a execução espera a pessoa logar no navegador
+        # (ver LOGIN_MANUAL_THREADS em rpautomation/sefaz/MT.py).
+        if checkOnOff(request.form.get('login_manual')):
+            modulo_estado = globals().get(estado)
+            if modulo_estado is not None and hasattr(modulo_estado, 'LOGIN_MANUAL_THREADS'):
+                modulo_estado.LOGIN_MANUAL_THREADS.add(f"{codigo_unico}")
         if tipo == 'padrao':  # PADRAO
             newThreadLogid.parametros_json = montarParametrosReenvio(
                 'sefaz', tipo_pessoa, tipo, listaPessoas, None,

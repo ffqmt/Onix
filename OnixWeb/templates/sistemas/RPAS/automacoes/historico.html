@@ -74,6 +74,11 @@
                                             <i class="fa-solid fa-download"></i>
                                         </button>
                                         {% endif %}
+                                        {% if execucao.qtd_falhas %}
+                                        <a href="/falhas-execucao-{{ execucao.id }}" class="btn btn-sm ripple btn-danger-gradient m-1" title="Ver e reexecutar os clientes com erro">
+                                            <i class="fa-solid fa-triangle-exclamation"></i> {{ execucao.qtd_falhas }}
+                                        </a>
+                                        {% endif %}
                                         {% if execucao.percentil != 100 and execucao.parametros_json %}
                                         <form method="POST" action="/reenviar-execucao-{{ execucao.id }}" style="display:inline;">
                                             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>

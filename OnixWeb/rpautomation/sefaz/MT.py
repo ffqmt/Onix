@@ -225,6 +225,10 @@ class SefazParar(BaseException):
 
 
 _falhas_url_seguidas = 0
+# Execuções disparadas pela tela com "Login manual" marcado (nome da thread). Nelas o
+# Onix abre a página de login e ESPERA a pessoa entrar -- não tenta logar sozinho.
+LOGIN_MANUAL_THREADS = set()
+LOGIN_MANUAL_TIMEOUT_S = 15 * 60
 _houve_falha_empresa = False
 MAX_FALHAS_URL_SEGUIDAS = 3
 # ritmo mais lento (01/12/2026): intervalo minimo entre aberturas de pagina na SEFAZ
@@ -2718,6 +2722,15 @@ def _exec_LOGIN_CERTIFICADO_impl(driver, nome_thread):
 
 
 def exec_LOGIN(driver, nome_thread, login_sefaz_contabilista, senha_sefaz_contabilista):
+    # "Login manual" marcado na tela: espera a pessoa logar (15 min), sem login automático.
+    if nome_thread in LOGIN_MANUAL_THREADS:
+        ok = exec_LOGIN_MANUAL(driver, nome_thread, timeout=LOGIN_MANUAL_TIMEOUT_S,
+                               login_url='https://www.sefaz.mt.gov.br/acesso/pages/login-certificado/login-certificado.xhtml')
+        if not ok:
+            includeLogData(nome_thread, 'LOGIN MANUAL - SEFAZ',
+                           'Ninguém fez o login em 15 minutos -- execução encerrada sem login automático.',
+                           'BOT', 'SEFAZ', 'warning-gradient', 'ERRO', 'danger-gradient')
+        return ok
     # arquivo _login_manual.flag na raiz = o usuario faz o login (certificado) e a automacao assume (01/12/2026)
     if os.path.exists(os.path.join(root_path, '_login_manual.flag')):
         # espera 3 min pelo usuario; se ninguem entrar, UMA tentativa automatica (usuario dormindo)

@@ -1,0 +1,101 @@
+{% extends "layouts/onix-layout.html" %}
+
+{% block title %} Falhas da execução #{{ Execucao.id }} {% endblock %}
+
+{% block content %}
+<div class="main-container container-fluid">
+    <div class="row mt-8">
+        <div class="page-header">
+            <h1 class="page-title">Falhas da execução #{{ Execucao.id }} – {{ Execucao.orgao_exec }}</h1>
+            <div>
+                <ol class="breadcrumb">
+                    <li class="breadcrumb-item"><a href="/historico-execucoes">Histórico</a></li>
+                    <li class="breadcrumb-item active" aria-current="page">Falhas</li>
+                </ol>
+            </div>
+        </div>
+
+        <div class="col-12">
+            {% if ErrosGerais %}
+            <div class="alert alert-danger">
+                <strong>Erros do robô (antes ou fora dos clientes):</strong>
+                <ul class="mb-0">{% for e in ErrosGerais %}<li>{{ e }}</li>{% endfor %}</ul>
+            </div>
+            {% endif %}
+
+            <form method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"/>
+                <div class="card">
+                    <div class="card-header d-flex flex-wrap align-items-center gap-3">
+                        <h3 class="card-title mb-0 me-auto">{{ Falhas|length }} cliente(s) com erro</h3>
+                        {% if PodeReexecutar and Falhas %}
+                        <label class="mb-0">Competência
+                            <input type="month" name="competencia" value="{{ CompetenciaPadrao }}" class="form-control form-control-sm d-inline-block" style="width:auto" required>
+                        </label>
+                        <label class="custom-switch ps-0 mb-0" title="O Onix abre a página de login da SEFAZ e espera você entrar (até 15 min). Não faz login automático.">
+                            <input type="checkbox" name="login_manual" class="custom-switch-input" checked>
+                            <span class="custom-switch-indicator me-2"></span>
+                            <span class="custom-switch-description">Login manual</span>
+                        </label>
+                        <button type="submit" class="btn btn-sm btn-warning-gradient">
+                            <i class="fa-solid fa-rotate-right"></i> Reexecutar selecionados
+                        </button>
+                        {% endif %}
+                    </div>
+                    <div class="card-body pt-3">
+                        <p class="text-muted fs-12 mb-3">
+                            <span class="badge bg-warning">técnico</span> erro de navegador/portal – tentar de novo costuma resolver (já vem marcado).
+                            <span class="badge bg-secondary">cadastro</span> falta IE, procuração ou dado no cadastro – corrija antes de reexecutar.
+                            Só são reexecutados os documentos que falharam (NF-e/CT-e: os dois sentidos).
+                        </p>
+                        <div class="table-responsive">
+                            <table class="table table-bordered mb-0">
+                                <thead style="background-color:#214A5B">
+                                    <tr>
+                                        {% if PodeReexecutar %}<th class="bg-transparent text-white text-center" style="width:40px"><input type="checkbox" id="marcarTodos"></th>{% endif %}
+                                        <th class="bg-transparent text-white">Cliente</th>
+                                        <th class="bg-transparent text-white text-center">Tipo</th>
+                                        <th class="bg-transparent text-white text-center">Documentos</th>
+                                        <th class="bg-transparent text-white">Motivo</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                {% for f in Falhas %}
+                                    <tr>
+                                        {% if PodeReexecutar %}
+                                        <td class="text-center">
+                                            {% if f.id_pessoa %}
+                                            <input type="checkbox" name="cliente" value="{{ f.cnpj_cpf }}" class="chkCliente" {% if f.reexecutavel %}checked{% endif %}>
+                                            {% else %}
+                                            <i class="fa-solid fa-ban text-muted" title="Não encontrado no cadastro do Onix"></i>
+                                            {% endif %}
+                                        </td>
+                                        {% endif %}
+                                        <td>{{ f.nome }}<br><span class="text-muted fs-12">{{ f.cnpj_cpf }} · {{ 'PF' if f.tipo_pessoa == 'Fisica' else 'PJ' }}</span></td>
+                                        <td class="text-center">
+                                            {% if f.reexecutavel %}<span class="badge bg-warning">técnico</span>{% else %}<span class="badge bg-secondary">cadastro</span>{% endif %}
+                                        </td>
+                                        <td class="text-center">{{ f.tipos|sort|join(', ') }}</td>
+                                        <td class="fs-12">{% for m in f.motivos %}{{ m }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+                                    </tr>
+                                {% else %}
+                                    <tr><td colspan="5" class="text-center">Nenhum cliente com erro nesta execução.</td></tr>
+                                {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                        {% if not PodeReexecutar and Falhas %}
+                        <p class="text-muted mt-3 mb-0">Reexecução por aqui só para SEFAZ. Para prefeitura, refaça os clientes acima pela tela da prefeitura.</p>
+                        {% endif %}
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+<script>
+    document.getElementById('marcarTodos')?.addEventListener('change', function () {
+        document.querySelectorAll('.chkCliente').forEach(c => c.checked = this.checked);
+    });
+</script>
+{% endblock content %}
