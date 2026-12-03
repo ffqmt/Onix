@@ -190,3 +190,5 @@ log.txt
 OnixWeb/rpautomation/prefeituras/log_*.txt
 OnixWeb/rpautomation/prefeituras/verificacao_estrutura_*.txt
 .idea/workspace.xml
+_teste_v2/
+OnixWeb/rpautomation/dependencias/chrome_profile_pva_v2/

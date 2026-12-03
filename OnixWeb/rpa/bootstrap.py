@@ -14,8 +14,26 @@ MT.py/MT_1.py remain the default path.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 ENABLE_RPA_ENGINE_V2 = os.getenv("ENABLE_RPA_ENGINE_V2", "false").lower() == "true"
+
+
+class _SemLlm:
+    """Usado quando o pacote openai/LLM local não está disponível: a cascata de
+    resolução de campos fica só com determinístico + heurística."""
+    def resolve(self, fields, expected_roles, page_url):
+        from contaudi_rpa.domain.errors import FieldResolutionError
+        raise FieldResolutionError("LLM local não configurado no Onix", field_role=expected_roles[0] if expected_roles else None)
+
+
+def _llm_resolver(portal_key):
+    try:
+        from contaudi_rpa.field_resolvers.llm_resolver import LlmFieldResolver
+        from contaudi_rpa.llm.client import OpenAICompatibleLLMClient
+        return LlmFieldResolver(client=OpenAICompatibleLLMClient(), portal_key=portal_key)
+    except ImportError:
+        return _SemLlm()
 
 
 def build_sefaz_mt_use_case():
@@ -41,7 +59,7 @@ def build_sefaz_mt_use_case():
     resolver = FallbackFieldResolver(
         deterministic=DeterministicFieldResolver(portal_key="sefaz_mt"),
         heuristic=HeuristicFieldResolver(),
-        llm=LlmFieldResolver(client=OpenAICompatibleLLMClient(), portal_key="sefaz_mt"),
+        llm=_llm_resolver("sefaz_mt"),
     )
     portal = SefazMtPortal(field_resolver=resolver, naming_policy=naming_policy)
 
@@ -81,14 +99,20 @@ def run_sefaz_mt_v2(thread_name, empresa_id, user, client_ids, person_type_str, 
     use_case.execute(portal, job)
 
 
-def build_prefeitura_primavera_do_leste_use_case():
-    """Mesma composição de build_sefaz_mt_use_case(), motor/portal trocados.
-    Só login() está mapeado contra o portal real (ver docstring de
-    primavera_do_leste.py) -- fetch_document() sempre devolve ok=False até
-    alguém com acesso real portar as telas de consulta."""
+# Perfil persistente PRÓPRIO do motor novo (com a sessão da Prefeitura salva). Separado do
+# perfil do Selenium legado (chrome_profile_pva_persistente) de propósito: abrir o mesmo
+# perfil em outro navegador/versão pode estragar a sessão que a produção usa hoje.
+PERFIL_PREFEITURA_V2 = Path("OnixWeb") / "rpautomation" / "dependencias" / "chrome_profile_pva_v2"
+
+
+def build_prefeitura_primavera_do_leste_use_case(naming_policy=None, headless=True, progress=None):
+    """Prefeitura de Primavera do Leste no motor novo. Só notas tomadas/prestadas
+    (Guia ISSQN, Declaração e Encerramento continuam no MT_1.py legado)."""
     from OnixWeb import db
     from OnixWeb.addons.appscontext import app
     from OnixWeb.addons.models import Empresas, PessoaFisica, PessoaJuridica, ThreadingCounter, logData
+    from OnixWeb.rpa.credenciais import OnixCredentialsProvider
+    from OnixWeb.rpa.naming import onix_naming_policy
     from contaudi_rpa.domain.use_cases import RunPortalAutomationUseCase
     from contaudi_rpa.engines.patchright_engine import PlaywrightEngine
     from contaudi_rpa.field_resolvers.composite import FallbackFieldResolver
@@ -98,26 +122,26 @@ def build_prefeitura_primavera_do_leste_use_case():
     from contaudi_rpa.llm.client import OpenAICompatibleLLMClient
     from contaudi_rpa.persistence.client_repository import SqlAlchemyClientRepository
     from contaudi_rpa.persistence.credentials_repository import EmpresaCredentialsProvider
-    from contaudi_rpa.persistence.download_naming import FilesystemDownloadNamingPolicy
     from contaudi_rpa.persistence.progress_repository import DbProgressReporter
     from contaudi_rpa.portals.prefeituras.primavera_do_leste import PrefeituraPrimaveraDoLestePortal
-    from pathlib import Path
 
     portal_key = "prefeitura_primavera_do_leste"
     resolver = FallbackFieldResolver(
         deterministic=DeterministicFieldResolver(portal_key=portal_key),
         heuristic=HeuristicFieldResolver(),
-        llm=LlmFieldResolver(client=OpenAICompatibleLLMClient(), portal_key=portal_key),
+        llm=_llm_resolver(portal_key),
     )
-    from OnixWeb.rpa.naming import onix_naming_policy
-    naming_policy = onix_naming_policy()
-    portal = PrefeituraPrimaveraDoLestePortal(field_resolver=resolver, naming_policy=naming_policy)
+    naming_policy = naming_policy or onix_naming_policy()
+    portal = PrefeituraPrimaveraDoLestePortal(
+        field_resolver=resolver, naming_policy=naming_policy,
+        profile_dir=PERFIL_PREFEITURA_V2.resolve(), headless=headless,
+    )
 
     use_case = RunPortalAutomationUseCase(
-        engine=PlaywrightEngine(),  # sem patches de disfarce; portal protegido -> PortalProtectionError
-        credentials=EmpresaCredentialsProvider(app, Empresas),
+        engine=PlaywrightEngine(),  # sem patches de disfarce
+        credentials=OnixCredentialsProvider(EmpresaCredentialsProvider(app, Empresas)),
         clients=SqlAlchemyClientRepository(app, PessoaJuridica, PessoaFisica),
-        progress=DbProgressReporter(app, db, ThreadingCounter, logData),
+        progress=progress or DbProgressReporter(app, db, ThreadingCounter, logData),
         naming_policy=naming_policy,
     )
     return use_case, portal
