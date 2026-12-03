@@ -36,7 +36,8 @@ def build_sefaz_mt_use_case():
     from contaudi_rpa.portals.sefaz.mt import SefazMtPortal
     from pathlib import Path
 
-    naming_policy = FilesystemDownloadNamingPolicy(Path("OnixWeb") / "rpautomation" / "transactionFiles")
+    from OnixWeb.rpa.naming import onix_naming_policy
+    naming_policy = onix_naming_policy()
     resolver = FallbackFieldResolver(
         deterministic=DeterministicFieldResolver(portal_key="sefaz_mt"),
         heuristic=HeuristicFieldResolver(),
@@ -108,7 +109,8 @@ def build_prefeitura_primavera_do_leste_use_case():
         heuristic=HeuristicFieldResolver(),
         llm=LlmFieldResolver(client=OpenAICompatibleLLMClient(), portal_key=portal_key),
     )
-    naming_policy = FilesystemDownloadNamingPolicy(Path("OnixWeb") / "rpautomation" / "transactionFiles")
+    from OnixWeb.rpa.naming import onix_naming_policy
+    naming_policy = onix_naming_policy()
     portal = PrefeituraPrimaveraDoLestePortal(field_resolver=resolver, naming_policy=naming_policy)
 
     use_case = RunPortalAutomationUseCase(
